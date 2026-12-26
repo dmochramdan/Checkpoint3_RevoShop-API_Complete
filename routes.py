@@ -1,9 +1,55 @@
 from flask import jsonify, request
 from app import app, db
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
-from models import User, Product
+from sqlalchemy.exc import IntegrityError, DataError, SQLAlchemyError
+from models import User, Product, Category
 from werkzeug.security import generate_password_hash
+
+def validate_product_data(data, require_all=True):
+    name = data.get("name")
+    price = data.get("price")
+    stock = data.get("stock")
+    sku = data.get("sku")
+    category_id = data.get("category_id")
+
+    # Name validation
+    if require_all and name is None:
+        return "name is required", 400
+    if "name" in data:
+        if not isinstance(name, str) or not name.strip():
+            return "name cannot be empty", 400
+        if len(name.strip()) > 100:
+            return "name cannot exceed 100 characters", 422
+
+    # Price validation
+    if require_all and price is None:
+        return "price is required", 400
+    if "price" in data:
+        if not isinstance(price, (int, float)) or isinstance(price, bool):
+            return "price must be a number", 400
+        if price <= 0:
+            return "price must be greater than 0", 422
+
+    # Stock validation
+    if "stock" in data:
+        if not isinstance(stock, int) or isinstance(stock, bool):
+            return "stock must be an integer", 400
+        if stock < 0:
+            return "stock must be 0 or greater", 422
+
+    # SKU validation
+    if require_all or "sku" in data:
+        if not isinstance(sku, str) or not sku.strip():
+            return "sku is required and cannot be empty", 400
+        if len(sku.strip()) > 20:
+            return "sku cannot exceed 20 characters", 422
+
+    # Category ID validation
+    if require_all or "category_id" in data:
+        if not isinstance(category_id, str) or not category_id.strip():
+            return "category_id is required", 400
+
+    return None, None
 
 @app.route("/products", methods=["GET"])
 def get_products():
@@ -19,6 +65,58 @@ def get_product(product_id):
         return jsonify({"error": "Product not found"}), 404
 
     return jsonify(product.to_dict()), 200
+
+
+#POST - Create a new product
+
+@app.route("/products", methods=["POST"])
+def create_product():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be JSON"}), 400
+
+    error, code = validate_product_data(data, require_all=True)
+    if error:
+        return jsonify({"error": error}), code
+
+
+    try:
+        category = db.session.get(Category, data["category_id"].strip())
+
+        if category is None:
+            return jsonify({"error": "Category not found"}), 400
+
+        product = Product(
+            category_id=category.id,
+            sku=data["sku"].strip(),
+            name=data["name"].strip(),
+            price=data["price"],
+            stock=data.get("stock", 0)
+        )
+
+        db.session.add(product)
+        db.session.commit()
+        return jsonify(product.to_dict()), 201
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Product data conflicts with existing data or constraints"}), 409
+
+    except DataError:
+        db.session.rollback()
+        return jsonify({"error": "Invalid category_id or product_data"}), 400
+
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occured"}), 500
+
+    except Exception as e:
+        db.session.rollback()
+        print(e)
+        return jsonify({"error": "An unexpected error occurred"}), 500
+    
+                                
 
 # POST - Register a new user
 @app.route("/users/register", methods=["POST"])
