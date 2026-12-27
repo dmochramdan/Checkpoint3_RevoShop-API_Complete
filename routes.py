@@ -115,6 +115,59 @@ def create_product():
         db.session.rollback()
         print(e)
         return jsonify({"error": "An unexpected error occurred"}), 500
+
+# PUT - Update an existing product
+@app.route("/products/<uuid:product_id>", methods=["PUT"])
+def update_product(product_id):
+    product = db.session.get(Product, product_id)
+
+    if product is None:
+        return jsonify({"error": "Product not found"}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({"error": "Request body must be JSON"}), 400
+
+    error, code = validate_product_data(data, require_all=False)
+    if error:
+        return jsonify({"error": error}), code
+
+    try:
+        if "category_id" in data:
+            category = db.session.get(Category, data["category_id"].strip())
+            if category is None:
+                return jsonify({"error": "Category not found"}), 404
+            product.category_id = category.id
+
+        if "sku" in data:
+            product.sku = data["sku"].strip()
+
+        if "name" in data:
+            product.name = data["name"].strip()
+
+        if "price" in data:
+            product.price = data["price"]
+
+        if "stock" in data:
+            product.stock = data["stock"]
+
+        db.session.commit()
+        return jsonify(product.to_dict()), 200
+
+    except IntegrityError:
+            db.session.rollback()
+            return jsonify({"error": "Product data conflicts with existing data or constraints"}), 409
+    except DataError:
+                db.session.rollback()
+                return jsonify({"error": "Invalid category_id or product_data"}), 400   
+    except SQLAlchemyError:
+                db.session.rollback()
+                return jsonify({"error": "A database error occured"}), 500
+    except Exception as e:
+                db.session.rollback()
+                print(e)
+                return jsonify({"error": "An unexpected error occurred"}), 500
+
     
                                 
 
