@@ -277,3 +277,42 @@ def get_category(category_id):
 
 
 
+# POST - Create a new category
+@app.route("/categories", methods=["POST"])
+def create_category():
+     data = request.get_json(silent=True)
+
+     if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be JSON"}), 400
+
+     name = data.get("name")
+
+     if name is None:
+        return jsonify({"error": "name is required"}), 400
+
+     if not isinstance(name, str) or not name.strip():
+        return jsonify({"error": "name must be a non-empty string"}), 400
+
+     try:
+          category = Category(name=name.strip())
+
+          db.session.add(category)
+          db.session.commit()
+
+          return jsonify(category.to_dict()), 201
+
+     except IntegrityError:
+          db.session.rollback()
+          return jsonify({"error": "Category name already exist"}), 409
+
+     except DataError:
+          db.session.rollback()
+          return jsonify({"error": "Invalid category data"}), 422
+     except SQLAlchemyError:
+          db.session.rollback()
+          return jsonify({"error": "A database error occurred"}), 500
+     except Exception as e:
+          db.session.rollback()
+          print(e)
+          return jsonify({"error": "An unexpected error occurred"}), 500
+     
