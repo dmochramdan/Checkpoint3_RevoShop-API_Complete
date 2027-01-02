@@ -2,9 +2,11 @@ from flask import jsonify, request
 from app import app, db
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, DataError, SQLAlchemyError
-from models import User, Product, Category
+from models import User, Product, Category, Order, order_items
 from werkzeug.security import generate_password_hash
 from werkzeug.security import check_password_hash
+from uuid import UUID, uuid4
+
 
 
 def validate_product_data(data, require_all=True):
@@ -428,3 +430,257 @@ def login():
     except Exception:
         db.session.rollback()
         return jsonify({"error": "An unexpected error occurred"}), 500
+
+def parse_uuid(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def serialize_order(order):
+    rows = db.session.execute(
+        order_items.select().where(order_items.c.order_id == order.id)
+    ).mappings().all()
+
+    items = [
+        {
+            "product_id": str(row["product_id"]),
+            "quantity": row["quantity"],
+            "unit_price": str(row["unit_price"])
+        }
+        for row in rows
+    ]
+
+    total = sum(row["quantity"] * row["unit_price"] for row in rows)
+
+    return {
+        "id": str(order.id),
+        "user_id": str(order.user_id),
+        "order_code": order.order_code,
+        "status": order.status,
+        "created_at": order.created_at.isoformat() if order.created_at else None,
+        "items": items,
+        "total": str(total)
+    }
+
+
+def validate_order_items(items):
+    if not isinstance(items, list) or not items:
+        return None, (jsonify({"error": "items must be a non-empty list"}), 400)
+
+    rows = []
+    product_ids = set()
+
+    for item in items:
+        if not isinstance(item, dict):
+            return None, (jsonify({"error": "Invalid order item"}), 400)
+
+        product_id = parse_uuid(item.get("product_id"))
+        quantity = item.get("quantity")
+
+        if product_id is None:
+            return None, (jsonify({"error": "Invalid product ID"}), 400)
+
+        if type(quantity) is not int or quantity <= 0:
+            return None, (jsonify({"error": "Quantity must be a positive integer"}), 400)
+
+        if product_id in product_ids:
+            return None, (jsonify({"error": "Duplicate product in order items"}), 400)
+
+        product = db.session.get(Product, product_id)
+
+        if product is None:
+            return None, (jsonify({"error": "Product not found"}), 404)
+
+        product_ids.add(product_id)
+
+        rows.append({
+            "id": uuid4(),
+            "product_id": product_id,
+            "quantity": quantity,
+            "unit_price": product.price
+        })
+
+    return rows, None    
+
+# GET - Get all orders
+@app.route("/orders", methods=["GET"])
+def get_orders():
+    try:
+        orders = Order.query.all()
+
+        return jsonify([serialize_order(order) for order in orders]), 200
+
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
+
+# GET - Get an existing order
+@app.route("/orders/<uuid:order_id>", methods=["GET"])
+def get_order(order_id):
+    try:
+        order = db.session.get(Order, order_id)
+
+        if order is None:
+            return jsonify({"error": "Order not found"}), 404
+
+        return jsonify(serialize_order(order)), 200
+
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
+
+# POST - Create a new order
+@app.route("/orders", methods=["POST"])
+def create_order():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be JSON"}), 400
+
+    user_id = parse_uuid(data.get("user_id"))
+    order_code = data.get("order_code")
+    status = data.get("status", "Pending")
+    items = data.get("items")
+
+    if user_id is None:
+        return jsonify({"error": "Invalid user ID"}), 400
+
+    if not isinstance(order_code, str) or not order_code.strip():
+        return jsonify({"error": "order_code is required"}), 400
+
+    if status not in ("Pending", "Completed", "Canceled"):
+        return jsonify({"error": "Invalid order status"}), 400
+
+    try:
+        user = db.session.get(User, user_id)
+
+        if user is None:
+            return jsonify({"error": "User not found"}), 404
+
+        rows, error = validate_order_items(items)
+
+        if error is not None:
+            return error
+
+        order = Order(user_id=user_id, order_code=order_code.strip(), status=status)
+
+        db.session.add(order)
+        db.session.flush()
+
+        for row in rows:
+            row["order_id"] = order.id
+
+        db.session.execute(order_items.insert(), rows)
+
+        result = serialize_order(order)
+        db.session.commit()
+
+        return jsonify(result), 201
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Order data conflicts with existing data"}), 409
+    except DataError:
+        db.session.rollback()
+        return jsonify({"error": "Invalid order data"}), 422
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
+
+# PUT - Update an existing order
+@app.route("/orders/<uuid:order_id>", methods=["PUT"])
+def update_order(order_id):
+    try:
+        order = db.session.get(Order, order_id)
+
+        if order is None:
+            return jsonify({"error": "Order not found"}), 404
+
+        data = request.get_json(silent=True)
+
+        if not isinstance(data, dict):
+            return jsonify({"error": "Request body must be JSON"}), 400
+
+        if "status" not in data and "items" not in data:
+            return jsonify({"error": "No valid fields to update"}), 400
+
+        if "status" in data:
+            status = data.get("status")
+
+            if status not in ("Pending", "Completed", "Canceled"):
+                return jsonify({"error": "Invalid order status"}), 400
+
+        rows = None
+
+        if "items" in data:
+            rows, error = validate_order_items(data.get("items"))
+
+            if error is not None:
+                return error
+
+        if "status" in data:
+            order.status = data["status"]
+
+        if rows is not None:
+            db.session.execute(order_items.delete().where(order_items.c.order_id == order_id))
+
+            for row in rows:
+                row["order_id"] = order.id
+
+            db.session.execute(order_items.insert(), rows)
+
+        result = serialize_order(order)
+        db.session.commit()
+
+        return jsonify(result), 200
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Order data conflicts with existing data"}), 409
+    except DataError:
+        db.session.rollback()
+        return jsonify({"error": "Invalid order data"}), 422
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
+
+# DELETE - Delete an existing order
+@app.route("/orders/<uuid:order_id>", methods=["DELETE"])
+def delete_order(order_id):
+    try:
+        order = db.session.get(Order, order_id)
+
+        if order is None:
+            return jsonify({"error": "Order not found"}), 404
+
+        db.session.delete(order)
+        db.session.commit()
+
+        return jsonify({"message": "Order deleted successfully"}), 200
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Order cannot be deleted"}), 409
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
+
