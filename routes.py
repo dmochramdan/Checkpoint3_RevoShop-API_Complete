@@ -356,4 +356,35 @@ def update_category(category_id):
      except Exception:
           db.session.rollback()
           return jsonify({"error": "An unexpected error occured"}), 500
+
+
+
+# DELETE - Delete an existing category
+@app.route("/categories/<uuid:category_id>", methods=["DELETE"])
+def delete_category(category_id):
+    try:
+        category = db.session.get(Category, category_id)
+
+        if category is None:
+            return jsonify({"error": "Category not found"}), 404
+
+        product = Product.query.filter_by(category_id=category_id).first()
+
+        if product is not None:
+            return jsonify({"error": "Category is still referenced by products"}), 409
+
+        db.session.delete(category)
+        db.session.commit()
+
+        return jsonify({"message": "Category deleted successfully"}), 200
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Category cannot be deleted"}), 409
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
      
