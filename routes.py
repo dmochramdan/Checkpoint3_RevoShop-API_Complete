@@ -4,6 +4,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, DataError, SQLAlchemyError
 from models import User, Product, Category
 from werkzeug.security import generate_password_hash
+from werkzeug.security import check_password_hash
+
 
 def validate_product_data(data, require_all=True):
     name = data.get("name")
@@ -387,4 +389,42 @@ def delete_category(category_id):
     except Exception:
         db.session.rollback()
         return jsonify({"error": "An unexpected error occurred"}), 500
-     
+
+# POST - User login
+@app.route("/auth/login", methods=["POST"])
+def login():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be JSON"}), 400
+
+    email = data.get("email")
+    password = data.get("password")
+
+    if email is None or password is None:
+        return jsonify({"error": "Email and password are required"}), 400
+
+    if not isinstance(email, str) or not email.strip():
+        return jsonify({"error": "Invalid email"}), 400
+
+    if not isinstance(password, str) or not password.strip():
+        return jsonify({"error": "Invalid password"}), 400
+
+    try:
+        user = User.query.filter_by(email=email.strip()).first()
+
+        if user is None or not check_password_hash(user.password_hash, password):
+            return jsonify({"error": "Invalid email or password"}), 401
+
+        user_data = user.to_dict()
+        user_data.pop("password_hash", None)
+        user_data.pop("password", None)
+
+        return jsonify(user_data), 200
+
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify({"error": "A database error occurred"}), 500
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "An unexpected error occurred"}), 500
