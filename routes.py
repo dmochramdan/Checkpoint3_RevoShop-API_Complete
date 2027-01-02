@@ -168,6 +168,35 @@ def update_product(product_id):
                 print(e)
                 return jsonify({"error": "An unexpected error occurred"}), 500
 
+@app.route("/products/<uuid:product_id>", methods=["DELETE"])
+def delete_product(product_id):
+     product = db.session.get(Product, product_id)
+
+     if product is None:
+          return jsonify({"error": "Product not found"}), 404
+     
+     try:
+          linked_orders = len(product.orders)
+
+          if linked_orders > 0:
+               return jsonify({"error": f"Cannot delete product. {linked_orders} order(s) are still linked to this product."}), 400
+
+          db.session.delete(product)
+          db.session.commit()
+          return jsonify({"message": "Product deleted succesfully"}), 200
+
+     except IntegrityError:
+          db.session.rollback()
+          return jsonify({"error": "Product is still referenced by existing orders"}), 409
+     except SQLAlchemyError:
+          db.session.rollback()
+          return jsonify({"error": "A database error occurred"}), 500
+     except Exception:
+          db.session.rollback()
+          return jsonify({"error": "An unexpected error occured"}), 500
+
+          
+
     
                                 
 
