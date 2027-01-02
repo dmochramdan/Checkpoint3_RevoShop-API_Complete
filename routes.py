@@ -254,4 +254,26 @@ def get_user(user_id):
 
     return jsonify(user.to_dict()), 200
 
+# GET Retreive all categories
+@app.route("/categories", methods=["GET"])
+def get_categories():
+     categories = Category.query.all()
+     return jsonify([category.to_dict() for category in categories]), 200
+
+# GET Retreive category by ID
+@app.route("/categories/<uuid:category_id>", methods=["GET"])
+def get_category(category_id):
+     category = db.session.get(Category, category_id)
+
+     if category is None:
+          return jsonify({"error": "Category not found"}), 404
+
+     products = Product.query.filter_by(category_id=category.id).all()
+
+     data = category.to_dict()
+     data["products"] = [product.to_dict() for product in products]
+
+     return jsonify(data), 200
+
+
 

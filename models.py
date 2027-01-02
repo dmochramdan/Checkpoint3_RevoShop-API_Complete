@@ -23,6 +23,12 @@ class Category(db.Model):
     id = db.Column(db.UUID, primary_key=True, server_default=db.text("gen_random_uuid()"))
     name = db.Column(db.String(100), nullable=False, unique=True)
 
+    def to_dict(self):
+        return {
+            "id": str(self.id),
+            "name": self.name
+        }
+
 class Product(db.Model):
 
     __tablename__ = "products"
