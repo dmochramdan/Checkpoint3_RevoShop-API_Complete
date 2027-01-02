@@ -315,4 +315,45 @@ def create_category():
           db.session.rollback()
           print(e)
           return jsonify({"error": "An unexpected error occurred"}), 500
+
+
+# PUT - Update existing category
+@app.route("/categories/<uuid:category_id>", methods=["PUT"])
+def update_category(category_id):
+     try:
+          category = db.session.get(Category, category_id)
+
+          if category is None:
+               return jsonify({"error": "Category not found"}), 404
+
+          data = request.get_json(silent=True)
+
+          if not isinstance(data, dict):
+               return jsonify({"error": "Request body must be JSON"}), 400
+
+          name = data.get("name")
+
+          if name is None:
+               return jsonify({"error": "name is required"}), 400
+
+          if not isinstance(name, str) or not name.strip():
+               return jsonify({"error": "name must be a non-empty string"}), 400
+
+          category.name = name.strip()
+          db.session.commit()
+
+          return jsonify(category.to_dict()), 200
+
+     except IntegrityError:
+          db.session.rollback()
+          return jsonify({"error": "Category name already exists"}), 409
+     except DataError:
+          db.session.rollback()
+          return jsonify({"error": "Invalid category data"}), 422
+     except SQLAlchemyError:
+          db.session.rollback()
+          return jsonify({"error": "A database error occurred"}), 500
+     except Exception:
+          db.session.rollback()
+          return jsonify({"error": "An unexpected error occured"}), 500
      
